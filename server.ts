@@ -5,6 +5,22 @@ import { spawn, execFile } from 'child_process';
 import dotenv from 'dotenv';
 import multer from 'multer';
 import { GoogleGenAI } from '@google/genai';
+import {
+  isPostgresConfigured,
+  initPostgresSchema,
+  getUserFromToken,
+  getUserFarm,
+  pgRegisterUser,
+  pgLoginUser,
+  pgGoogleAuth,
+  pgLogoutUser,
+  pgGetProfile,
+  pgUpdateProfile,
+  pgGetFarms,
+  pgSaveFarm,
+  pgGetTasks,
+  pgSaveTask
+} from './src/server/db.js';
 
 dotenv.config();
 
@@ -164,18 +180,62 @@ app.get('/api/auth/me', async (req, res) => {
   if (!token) {
     return res.json({ authenticated: false });
   }
+
+  if (isPostgresConfigured) {
+    try {
+      const user = await getUserFromToken(token);
+      if (!user) {
+        return res.json({ authenticated: false });
+      }
+      const farm = await getUserFarm(user.id);
+      return res.json({
+        authenticated: true,
+        user,
+        token,
+        has_farm: farm !== null,
+        farm,
+      });
+    } catch (e: any) {
+      console.error('[AgriOne PG /api/auth/me Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine(`/api/auth/me?token=${encodeURIComponent(token)}`, {}, 'GET');
   res.json(result);
 });
 
 app.post('/api/auth/logout', async (req, res) => {
   const token = (req.body.token as string) || extractTokenFromRequest(req);
+  
+  if (isPostgresConfigured && token) {
+    try {
+      const result = await pgLogoutUser(token);
+      clearSessionCookie(res);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG /api/auth/logout Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine('/api/auth/logout', { token }, 'POST');
   clearSessionCookie(res);
   res.json(result);
 });
 
 app.post('/api/auth/register', async (req, res) => {
+  if (isPostgresConfigured) {
+    try {
+      const result = await pgRegisterUser(req.body.email, req.body.password, req.body.name);
+      if (result && result.success && result.token) {
+        setSessionCookie(res, result.token);
+      }
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG /api/auth/register Error]:', e.message);
+      return res.status(500).json({ success: false, error: 'Database registration error: ' + e.message });
+    }
+  }
+
   const result = await callPythonEngine('/api/auth/register', req.body, 'POST');
   if (result && result.success && result.token) {
     setSessionCookie(res, result.token);
@@ -184,6 +244,19 @@ app.post('/api/auth/register', async (req, res) => {
 });
 
 app.post('/api/auth/login', async (req, res) => {
+  if (isPostgresConfigured) {
+    try {
+      const result = await pgLoginUser(req.body.email, req.body.password);
+      if (result && result.success && result.token) {
+        setSessionCookie(res, result.token);
+      }
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG /api/auth/login Error]:', e.message);
+      return res.status(500).json({ success: false, error: 'Database authentication error: ' + e.message });
+    }
+  }
+
   const result = await callPythonEngine('/api/auth/login', req.body, 'POST');
   if (result && result.success && result.token) {
     setSessionCookie(res, result.token);
@@ -306,6 +379,23 @@ app.post('/api/auth/google', async (req, res) => {
     });
   }
 
+  if (isPostgresConfigured) {
+    try {
+      const result = await pgGoogleAuth({
+        email: verifiedEmail,
+        name: verifiedName || verifiedEmail.split('@')[0],
+        google_sub: verifiedSub,
+        avatar_url: verifiedAvatar,
+      });
+      if (result && result.success && result.token) {
+        setSessionCookie(res, result.token);
+      }
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG /api/auth/google Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine('/api/auth/google', {
     email: verifiedEmail,
     name: verifiedName || verifiedEmail.split('@')[0],
@@ -326,6 +416,16 @@ app.get('/api/auth/profile', async (req, res) => {
   if (!token) {
     return res.status(401).json({ success: false, error: 'Authentication token is required.' });
   }
+
+  if (isPostgresConfigured) {
+    try {
+      const result = await pgGetProfile(token);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG GET /api/auth/profile Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine(`/api/auth/profile?token=${encodeURIComponent(token)}`, {}, 'GET');
   res.json(result);
 });
@@ -333,6 +433,16 @@ app.get('/api/auth/profile', async (req, res) => {
 app.post('/api/auth/profile', async (req, res) => {
   const token = extractTokenFromRequest(req);
   const bodyWithToken = { ...req.body, token: req.body.token || token };
+
+  if (isPostgresConfigured && token) {
+    try {
+      const result = await pgUpdateProfile(token, req.body.name, req.body.avatar_url);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG POST /api/auth/profile Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine('/api/auth/profile', bodyWithToken, 'POST');
   res.json(result);
 });
@@ -1021,6 +1131,16 @@ app.post('/api/finance/insurance', async (req, res) => {
 app.get('/api/farms', async (req, res) => {
   const token = extractTokenFromRequest(req);
   const farmerId = (req.query.farmer_id as string) || '';
+
+  if (isPostgresConfigured && token) {
+    try {
+      const result = await pgGetFarms(token);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG GET /api/farms Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine(`/api/farms?farmer_id=${encodeURIComponent(farmerId)}&token=${encodeURIComponent(token)}`, {}, 'GET');
   res.json(result);
 });
@@ -1028,6 +1148,17 @@ app.get('/api/farms', async (req, res) => {
 app.post('/api/farms', async (req, res) => {
   const token = (req.body.token as string) || (req.query.token as string) || extractTokenFromRequest(req);
   const bodyWithToken = { ...req.body, token };
+
+  if (isPostgresConfigured && token) {
+    try {
+      const result = await pgSaveFarm(token, req.body);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG POST /api/farms Error]:', e.message);
+      return res.status(500).json({ valid: false, error: 'Database farm persistence error: ' + e.message });
+    }
+  }
+
   const result = await callPythonEngine('/api/farms', bodyWithToken, 'POST');
   res.json(result);
 });
@@ -1165,6 +1296,16 @@ app.get('/api/tasks', async (req, res) => {
     ? authHeader.slice(7) 
     : (req.query.token as string) || '';
   const farmerId = (req.query.farmer_id as string) || '';
+
+  if (isPostgresConfigured && token) {
+    try {
+      const result = await pgGetTasks(token);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG GET /api/tasks Error]:', e.message);
+    }
+  }
+
   const result = await callPythonEngine(`/api/tasks?farmer_id=${encodeURIComponent(farmerId)}&token=${encodeURIComponent(token)}`, {}, 'GET');
   res.json(result);
 });
@@ -1175,6 +1316,17 @@ app.post('/api/tasks', async (req, res) => {
     ? authHeader.slice(7) 
     : (req.body.token as string) || (req.query.token as string) || '';
   const bodyWithToken = { ...req.body, token: req.body.token || token };
+
+  if (isPostgresConfigured && token) {
+    try {
+      const result = await pgSaveTask(token, req.body);
+      return res.json(result);
+    } catch (e: any) {
+      console.error('[AgriOne PG POST /api/tasks Error]:', e.message);
+      return res.status(500).json({ success: false, error: 'Database task persistence error: ' + e.message });
+    }
+  }
+
   const result = await callPythonEngine('/api/tasks', bodyWithToken, 'POST');
   res.json(result);
 });
@@ -1276,6 +1428,18 @@ Never give vague, unsupported advice without referencing the verified agricultur
 // ----------------- Vite Integration & Static Serving ----------------- //
 
 async function startServer() {
+  if (isPostgresConfigured) {
+    try {
+      console.log('[AgriOne] Connecting to Neon PostgreSQL and applying migrations...');
+      await initPostgresSchema();
+      console.log('[AgriOne] Neon PostgreSQL active and primary.');
+    } catch (dbErr: any) {
+      console.error('[AgriOne] Neon PostgreSQL connection failed:', dbErr.message);
+    }
+  } else {
+    console.warn('[AgriOne] Notice: DATABASE_URL is not currently set to a valid PostgreSQL connection string (postgresql://user:pass@host/db). Using local fallback until valid URI is configured.');
+  }
+
   const isDev = process.env.NODE_ENV !== 'production';
 
   if (isDev) {

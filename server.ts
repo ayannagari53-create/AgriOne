@@ -21,6 +21,8 @@ import {
   pgGetTasks,
   pgSaveTask
 } from './src/server/db.js';
+import { createMarketplaceRouter, createAdminMarketplaceRouter } from './src/server/marketplaceRoutes.js';
+import { ensureMarketplaceSchema } from './src/server/marketplaceDb.js';
 
 dotenv.config();
 
@@ -36,7 +38,14 @@ const app = express();
 const PORT = 3000;
 const PYTHON_PORT = process.env.PYTHON_PORT ? parseInt(process.env.PYTHON_PORT, 10) : 8001;
 
-app.use(express.json({ limit: '25mb' }));
+app.use(express.json({
+  limit: '25mb',
+  verify: (req: any, _res, buf) => {
+    if (req.originalUrl && req.originalUrl.includes('/api/marketplace/payments/webhook')) {
+      req.rawBody = buf;
+    }
+  },
+}));
 app.use(express.urlencoded({ extended: true, limit: '25mb' }));
 
 // Initialize Google GenAI with recommended telemetry User-Agent
@@ -1336,6 +1345,10 @@ app.get('/api/marketplace', async (req, res) => {
   res.json(result);
 });
 
+// Certified Farm Marketplace & Admin APIs
+app.use('/api/marketplace', createMarketplaceRouter());
+app.use('/api/admin/marketplace', createAdminMarketplaceRouter());
+
 app.get('/api/supply-chain', async (req, res) => {
   const result = await callPythonEngine('/api/supply-chain', {}, 'GET');
   res.json(result);
@@ -1438,6 +1451,13 @@ async function startServer() {
     }
   } else {
     console.warn('[AgriOne] Notice: DATABASE_URL is not currently set to a valid PostgreSQL connection string (postgresql://user:pass@host/db). Using local fallback until valid URI is configured.');
+  }
+
+  try {
+    await ensureMarketplaceSchema();
+    console.log('[AgriOne] Certified Farm Marketplace schema ready.');
+  } catch (mpErr: any) {
+    console.error('[AgriOne] Marketplace schema initialization warning:', mpErr.message);
   }
 
   const isDev = process.env.NODE_ENV !== 'production';

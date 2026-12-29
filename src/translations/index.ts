@@ -152,7 +152,7 @@ export function translate(
 
   // Graceful fallback: never return undefined, null, or [object Object]
   if (!text) {
-    if (process.env.NODE_ENV === 'development') {
+    if (import.meta.env.DEV) {
       console.warn(`[i18n missing key]: "${key}" in language "${language}"`);
     }
     // Convert key (e.g. "err_password_required" -> "Password required")

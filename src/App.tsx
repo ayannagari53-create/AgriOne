@@ -252,7 +252,13 @@ export default function App() {
           )}
           {currentTab === 'supply_chain' && <SupplyChainView language={language} />}
           {currentTab === 'livestock' && <LivestockView language={language} />}
-          {currentTab === 'marketplace' && <MarketplaceView language={language} />}
+          {currentTab === 'marketplace' && (
+            <MarketplaceView
+              language={language}
+              authUser={authUser}
+              currentFarm={currentFarm}
+            />
+          )}
           {currentTab === 'finance' && <FinanceInsuranceView language={language} />}
           {currentTab === 'weather' && (
             <div className="max-w-7xl mx-auto px-4 py-4">

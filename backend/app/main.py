@@ -756,6 +756,7 @@ def handle_request_route(path: str, method: str, body: Dict[str, Any] = None) ->
         # Query parameters
         query_params = parse_qs(parsed.query)
         token = body.get("token") or (query_params.get("token", [None])[0])
+        raw_farmer_id = body.get("farmer_id") or (query_params.get("farmer_id", [None])[0])
         user = get_user_from_token(token, conn) if token else None
         farmer_id = (user["id"] if user else None)
         if not farmer_id:
